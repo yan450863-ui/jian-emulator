@@ -1,0 +1,25 @@
+name: Windows source build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build desktop, MCP tools and native launcher
+        shell: pwsh
+        run: ./开发工具/构建.ps1 -SkipRuntime
+      - name: Compile focused checks
+        shell: pwsh
+        run: dotnet build ./源码/AiAndroid.Checks/AiAndroid.Checks.csproj -c Release

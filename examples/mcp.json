@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ai-android": {
+      "command": "D:\\tools\\jian-emulator\\程序\\工具\\0.1.10\\AiAndroid.Launcher.exe",
+      "args": ["mcp"]
+    }
+  }
+}

@@ -1,0 +1,15 @@
+Jian Emulator (简模拟器)
+Copyright 2026 Jian Emulator contributors
+
+The original project source is licensed under the Apache License, Version 2.0.
+
+This source distribution includes Android Emulator protocol definitions in
+源码/AiAndroid.Core/Protos/:
+Copyright (C) 2018 The Android Open Source Project
+Licensed under the Apache License, Version 2.0.
+The original copyright and license headers are retained in those files.
+
+Android Emulator, Android SDK Platform Tools, Android system images, .NET and
+NuGet dependencies are separate third-party components. Their own licenses
+and notices continue to apply. Android runtime binaries and Google APIs
+system images are not included in this source repository.
