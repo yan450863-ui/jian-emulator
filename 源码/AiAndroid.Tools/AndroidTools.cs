@@ -30,8 +30,16 @@ public sealed class AndroidTools
     [McpServerTool(Name = "list_instances"), Description("每个新对话先调用本工具或find_instance，按projectName与projectAliases找到并复用本项目固定实例。返回项目、用途purpose、固定ABI、状态与资源。禁止因不记得instanceId就新建，不唤醒安卓。")]
     public Task<CallToolResult> ListInstances() => Call("list", new());
 
-    [McpServerTool(Name = "find_instance"), Description("新对话用项目名或别名找回唯一固定模拟机。返回instanceId后所有操作复用它。不唤醒、不新建；未绑定时请用户在现有实例AI设置绑定。")]
+    [McpServerTool(Name = "find_instance"), Description("新对话用项目名或别名找回唯一固定模拟机。返回instanceId后所有操作复用它。不唤醒、不新建；未绑定时先list_instances确认现有测试机，再用set_ai_project填写项目及用途，无需用户手动填写。")]
     public Task<CallToolResult> FindInstance(string projectName) => Call("find_instance", new() { ["projectName"] = projectName });
+
+    [McpServerTool(Name = "set_ai_project"), Description("为指定现有测试机直接保存项目名、具体用途purpose、别名aliases和测试架构preferredAbi，无需用户手填。先list/find确认目标属于当前任务，禁止占用其他项目的设备。不新建、不唤醒、不刷新空闲计时。项目和用途必填；省略aliases或preferredAbi保留原值，aliases=[]清空别名。架构可用auto/x86_64/arm64-v8a/x86/armeabi-v7a。冲突时查找原项目实例，不另建绕过。")]
+    public Task<CallToolResult> SetAiProject(string instanceId, string projectName, string purpose, string[]? aliases = null, string? preferredAbi = null) {
+        var args = Args(instanceId); args["projectName"] = projectName; args["purpose"] = purpose;
+        if (aliases != null) args["aliases"] = new JsonArray(aliases.Select(alias => (JsonNode?)JsonValue.Create(alias)).ToArray());
+        if (preferredAbi != null) args["preferredAbi"] = preferredAbi;
+        return Call("set_ai_project", args);
+    }
 
     [McpServerTool(Name = "create_instance"), Description("仅用户明确要求新设备时新建；必须填写projectName及purpose，写清具体测试用途，不能留空。先find_instance，项目已绑定则返回已有实例，保留原用途，绝不重复创建。项目未绑定时优先绑定已有设备。不自动启动。")]
     public Task<CallToolResult> CreateInstance(string name, string projectName, string purpose, int cores = 2, int memoryMb = 2048, int width = 540, int height = 1200) =>

@@ -121,7 +121,7 @@ public sealed class DeviceManager : IDisposable
         var matches = List().Where(d => ProjectIdentity.Matches(d, project)).ToArray();
         return matches.Length switch {
             1 => matches[0],
-            0 => throw new AppFault("PROJECT_NOT_BOUND", "未找到项目“" + project + "”。请在现有实例的 AI 设置中绑定项目，不要自动新建。"),
+            0 => throw new AppFault("PROJECT_NOT_BOUND", "未找到项目“" + project + "”。请先 list_instances 确认现有测试机，再调用 set_ai_project 填写项目和用途，不要自动新建。"),
             _ => throw new AppFault("PROJECT_AMBIGUOUS", "项目归属重复，请在 AI 设置中指定唯一实例。")
         };
     }
@@ -186,22 +186,26 @@ public sealed class DeviceManager : IDisposable
         } finally { creationGate.Release(); }
     }
 
-    private async Task<object> SetAiProjectAsync(Device d, string projectName, string[] aliases, string preferredAbi, string purpose)
+    private async Task<object> SetAiProjectAsync(Device d, string projectName, string[]? aliases, string? preferredAbi, string purpose, bool ai)
     {
-        RequirePreferredAbi(preferredAbi);
         string project = ProjectIdentity.Normalize(projectName);
-        string use = ProjectIdentity.NormalizePurpose(purpose);
-        string[] names = aliases.Select(ProjectIdentity.Normalize).Where(x => x.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (names.Length > 10 || project.Length == 0 && names.Length > 0)
-            throw new AppFault("INVALID_PROJECT_NAME", "请先填写项目名称，别名最多 10 个。");
+        if (ai && project.Length == 0) throw new AppFault("PROJECT_REQUIRED", "请填写测试机归属项目。先查询已有实例，复用原测试机。");
+        string use = ProjectIdentity.NormalizePurpose(purpose, required: ai);
         await d.Gate.WaitAsync();
         try {
             lock (sync) {
+                RequireAcceptingOperations();
+                if (ai && d.ManualControl) throw new AppFault("MANUAL_CONTROL", "用户已接管。");
+                string abi = preferredAbi ?? d.PreferredAbi;
+                RequirePreferredAbi(abi);
+                string[] names = (aliases ?? d.ProjectAliases).Select(ProjectIdentity.Normalize).Where(x => x.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (names.Length > 10 || project.Length == 0 && names.Length > 0)
+                    throw new AppFault("INVALID_PROJECT_NAME", "请先填写项目名称，别名最多 10 个。");
                 foreach (string name in new[] { project }.Concat(names).Where(x => x.Length > 0))
                     if (devices.Any(other => other.Id != d.Id && ProjectIdentity.Matches(other, name)))
                         throw new AppFault("PROJECT_ALREADY_BOUND", "“" + name + "”已绑定其他实例。");
-                d.ProjectName = project; d.ProjectAliases = names; d.PreferredAbi = preferredAbi; d.Purpose = use;
+                d.ProjectName = project; d.ProjectAliases = names; d.PreferredAbi = abi; d.Purpose = use;
                 Notify(d);
                 return Status(d);
             }
@@ -756,9 +760,9 @@ public sealed class DeviceManager : IDisposable
         switch (action) {
             case "status": return Status(d);
             case "set_ai_project":
-                if (ai) throw new AppFault("MANUAL_ACTION_REQUIRED", "项目归属与架构请从实例的 AI 设置修改。");
                 return await SetAiProjectAsync(d, Text(args, "projectName"),
-                    args["aliases"]?.Deserialize<string[]>(JsonDefaults.Options) ?? [], Text(args, "preferredAbi", d.PreferredAbi), Text(args, "purpose", d.Purpose));
+                    args["aliases"]?.Deserialize<string[]>(JsonDefaults.Options), args["preferredAbi"]?.GetValue<string>(),
+                    Text(args, "purpose", ai ? "" : d.Purpose), ai);
             case "resume": await ResumeAsync(d, ai: ai); return Status(d);
             case "cold_boot": if (ai) throw new AppFault("MANUAL_ACTION_REQUIRED", "冷启动须从桌面界面主动确认。"); await ResumeAsync(d, true); return Status(d);
             case "freeze": await FreezeAsync(d, ai); return Status(d);

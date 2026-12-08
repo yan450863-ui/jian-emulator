@@ -2,6 +2,7 @@ using AiAndroid.Core;
 using System.Text.Json;
 
 string root = ProjectPaths.FindRoot();
+if (args.Contains("--ai-project")) { await AiProjectChecks.RunAsync(root); return; }
 if (args.Contains("--development")) { await DevelopmentChecks.RunAsync(root, args.Contains("--continue-after-binding")); return; }
 if (args.Contains("--touch")) { TouchChecks.Run(root); return; }
 if (args.Contains("--abi")) { AbiChecks.Run(root); return; }

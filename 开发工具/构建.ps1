@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Path $taskTransferTarget -Force | Out-Null
 if (!(Test-Path -LiteralPath $taskTransfer)) { New-Item -ItemType Junction -Path $taskTransfer -Target $taskTransferTarget | Out-Null }
 if ((Get-Item -LiteralPath $taskTransfer).Target -ne $taskTransferTarget) { throw '文件传输映射已指向其他项目，拒绝覆盖。' }
 }
-$taskToolVersion = '0.1.10'
+$taskToolVersion = '0.1.11'
 foreach ($taskProject in @('AiAndroid.Desktop','AiAndroid.Tools')) {
     $taskOutput = if ($taskProject -eq 'AiAndroid.Desktop') {
         Join-Path $taskRoot '程序'

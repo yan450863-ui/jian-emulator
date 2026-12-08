@@ -4,13 +4,13 @@
 
 面向 AI Agent 和安卓开发者的 Windows 安卓测试机。通过 MCP、命令行或本机 HTTP 操作应用；按项目找回同一台设备，闲置后保存现场并释放虚拟机内存，用时恢复。
 
-基于官方 Android Emulator、Android 15 和 .NET 10 WPF。当前版本 **0.1.10**，项目源码采用 **[Apache License 2.0](LICENSE)**。
+基于官方 Android Emulator、Android 15 和 .NET 10 WPF。当前版本 **0.1.11**，项目源码采用 **[Apache License 2.0](LICENSE)**。
 
 ![简模拟器实例管理](docs/images/instances.png)
 
 | 更适合开发和 AI 的地方 | 如何使用 |
 | --- | --- |
-| 三种接入方式 | 18 个 MCP 工具、CLI、本机 HTTP，共用同一套设备控制 |
+| 三种接入方式 | 19 个 MCP 工具、CLI、本机 HTTP，共用同一套设备控制 |
 | 换对话也找得到 | 持久保存项目、别名和用途；同项目重复创建返回原机 |
 | 修改后一步更新 | 增量构建 → 保数据安装 → 自动打开 → 等待前台和画面可取 |
 | 闲置释放内存 | 默认 5 分钟保存完整快照，退出对应虚拟机；恢复上次现场 |
@@ -51,7 +51,7 @@
 
    SDK 位于其他位置时修改 `-SdkRoot`。已有运行时无需再次配置；脚本拒绝覆盖已有运行时，避免破坏快照。仅编译源码可使用 `构建.ps1 -SkipRuntime`。
 
-4. 新建实例，在“AI 设置”填写项目和用途；需要从源码更新时，再点“设置源码”选择 Gradle 项目与 assemble 任务。
+4. 新建实例，让模型用 `set_ai_project` 填写项目和用途，也可在“AI 设置”编辑；需要从源码更新时，再点“设置源码”选择 Gradle 项目与 assemble 任务。
 
 默认新机：**2 核 / 2GB / 540×1200 / 5 分钟闲置冻结**。每台实例独立保存应用和数据。手机窗口支持 APK 拖入、鼠标触控、中文输入、滑动、导航键、截图、文件传输与日志。
 
@@ -63,14 +63,14 @@
 {
   "mcpServers": {
     "ai-android": {
-      "command": "D:\\tools\\jian-emulator\\程序\\工具\\0.1.10\\AiAndroid.Launcher.exe",
+      "command": "D:\\tools\\jian-emulator\\程序\\工具\\0.1.11\\AiAndroid.Launcher.exe",
       "args": ["mcp"]
     }
   }
 }
 ```
 
-模型的新对话从 `find_instance(projectName)` 开始。查找不唤醒设备；需要截图或实际操作时自动恢复。只有确需新机时才调用 `create_instance`，并填写具体 `purpose`。
+模型的新对话从 `find_instance(projectName)` 开始。未绑定时先查看实例列表，再直接用 `set_ai_project` 为已有目标保存项目、用途、别名和架构，无需用户手填。查找与设置不唤醒设备；需要截图或实际操作时自动恢复。只有确需新机时才调用 `create_instance`，并填写具体 `purpose`。
 
 ```text
 查找项目测试机 → 构建更新 → 观察画面 → 操作 → 观察结果

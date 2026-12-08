@@ -1,7 +1,7 @@
 使用简模拟器测试当前项目：
 
 1. 每个新对话先 find_instance(projectName)，或用 list_instances 按项目、别名和用途找到原测试机；后续明确复用同一个 instanceId。
-2. 不因忘记 ID、超时、异常或切换对话新建替代机。项目未绑定时请用户在已有实例的“AI 设置”绑定。
+2. 不因忘记 ID、超时、异常或切换对话新建替代机。未绑定时先 list_instances 确认当前任务的现有测试机，直接 set_ai_project(instanceId, projectName, purpose, aliases?, preferredAbi?) 填写，无需用户手填。省略别名或架构保留原值，不占用其他项目设备，冲突时查找并复用已绑定原机。
 3. 仅用户要求新设备时才 create_instance，必须提供 name、projectName 和具体 purpose；同项目已存在会返回原机。
 4. 修改源码后调用一次 build_install：构建、保数据覆盖安装、自动打开并等待前台及画面可读。ready=true 不代表业务初始化完成。
 5. 遵循实例 preferredAbi。ARM64 支持取决于实际镜像和应用；PRoot/Linux 子进程优先 x86_64，不把安装成功当成功能兼容证明。

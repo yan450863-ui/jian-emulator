@@ -1,5 +1,5 @@
 [mcp_servers.ai-android]
-command = 'D:\tools\jian-emulator\程序\工具\0.1.10\AiAndroid.Launcher.exe'
+command = 'D:\tools\jian-emulator\程序\工具\0.1.11\AiAndroid.Launcher.exe'
 args = ["mcp"]
 startup_timeout_sec = 30
 tool_timeout_sec = 1500

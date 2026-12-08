@@ -1,12 +1,14 @@
 # 简模拟器 · AI 接入
 
-支持 MCP stdio、命令行和本机 HTTP，18 个 MCP 工具共用同一套实例控制。先按 README 配置运行时并构建；仅查询工具列表不会启动安卓。
+支持 MCP stdio、命令行和本机 HTTP，19 个 MCP 工具共用同一套实例控制。先按 README 配置运行时并构建；仅查询工具列表不会启动安卓。
 
 **先找原机**
 
-在现有实例的“AI 设置”填写项目、用途、别名和测试架构。信息保存在本机 `数据/instances.json`，无需模型记忆。每个新对话先调用 `find_instance(projectName)`，或通过 `list_instances` 查看项目归属与 `purpose`；项目名与别名忽略大小写并统一全角字符。
+模型可直接用 `set_ai_project(instanceId, projectName, purpose, aliases?, preferredAbi?)` 填写现有测试机的项目、用途、别名和测试架构，无需用户手动输入。桌面“AI 设置”仍可编辑。信息保存在本机 `数据/instances.json`，无需模型记忆。每个新对话先调用 `find_instance(projectName)`，或通过 `list_instances` 查看项目归属与 `purpose`；项目名与别名忽略大小写并统一全角字符。
 
-查找不唤醒、不更新空闲计时。找不到绑定时先在已有实例设置归属。确需新机且用户已要求时，调用 `create_instance(name, projectName, purpose)`；用途不能为空，最长 200 字符。同项目重复请求返回原机，不覆盖原用途。AI 不能自行改绑既有设备。
+查找与填写设置均不唤醒、不更新空闲计时。找不到绑定时先 `list_instances`，根据当前任务确认现有测试机，再直接 `set_ai_project`；项目和用途必填，用途最长 200 字符。省略 `aliases` 或 `preferredAbi` 保留原值，`aliases=[]` 清空别名。设置需遵守人工接管，项目或别名已属于另一实例时返回 `PROJECT_ALREADY_BOUND`，应查找并复用该原机。不要占用其他项目设备；不能确定目标时再向用户确认具体设备。
+
+确需新机且用户已要求时，调用 `create_instance(name, projectName, purpose)`；同项目重复请求返回原机，不覆盖原用途。
 
 **MCP**
 
@@ -16,7 +18,7 @@
 {
   "mcpServers": {
     "ai-android": {
-      "command": "D:\\tools\\jian-emulator\\程序\\工具\\0.1.10\\AiAndroid.Launcher.exe",
+      "command": "D:\\tools\\jian-emulator\\程序\\工具\\0.1.11\\AiAndroid.Launcher.exe",
       "args": ["mcp"]
     }
   }
@@ -45,6 +47,7 @@ Codex 的 TOML 配置见 `examples/codex.toml`。建议启动超时 30 秒、工
 | 工具 | 用途 |
 | --- | --- |
 | `list_instances` / `find_instance` / `instance_status` | 列表、按项目找原机、读取状态，不唤醒 |
+| `set_ai_project` | 模型直接填写现有实例项目、用途、别名和测试架构，不唤醒 |
 | `create_instance` | 用户要求时新建，项目和用途必填，同项目复用 |
 | `resume_instance` / `freeze_instance` | 启动或恢复 / 保存完整现场并释放虚拟机内存 |
 | `stop_instance` / `restart_instance` | 正常关机 / 正常关机后开机，保留磁盘数据 |
@@ -62,9 +65,10 @@ AI 操作坐标为安卓当前像素，不能按 Windows 窗口大小换算。�
 **命令行与 HTTP**
 
 ```powershell
-$tool = 'D:\tools\jian-emulator\程序\工具\0.1.10\AiAndroid.Launcher.exe'
+$tool = 'D:\tools\jian-emulator\程序\工具\0.1.11\AiAndroid.Launcher.exe'
 & $tool list
 & $tool find_instance '{"projectName":"示例应用"}'
+& $tool set_ai_project '{"instanceId":"android-xxxxxxxx","projectName":"示例应用","purpose":"开发与功能回归"}'
 & $tool build_install '{"instanceId":"android-xxxxxxxx"}'
 & $tool observe '{"instanceId":"android-xxxxxxxx","includeTree":true}'
 & $tool freeze '{"instanceId":"android-xxxxxxxx"}'
@@ -74,7 +78,7 @@ $tool = 'D:\tools\jian-emulator\程序\工具\0.1.10\AiAndroid.Launcher.exe'
 
 HTTP 仅监听本机，地址和令牌在运行时写入 `数据/connection.json`，不要上传或分享。操作路径为 `/v1/<action>`，请求 JSON 与 CLI 一致，使用 Bearer 令牌。调用超时应覆盖构建与模拟器启动时间。
 
-CLI/HTTP 操作名：`list find_instance create status resume freeze stop restart keep_awake observe screenshot act install_apk build_install start_app logs push pull configure`。
+CLI/HTTP 操作名：`list find_instance set_ai_project create status resume freeze stop restart keep_awake observe screenshot act install_apk build_install start_app logs push pull configure`。
 
 `act.kind` 支持 `tap`、`longPress`、`swipe`、`text`、`key`、`rotate`；点击支持 x/y，或 resourceId/text/description；滑动支持 endX/endY/durationMs。按键使用 Android keyCode；旋转 rotation=0..3。`push/pull` 使用 localPath/remotePath，手机路径限 `/sdcard/` 下，导出不覆盖已有本地文件。
 
