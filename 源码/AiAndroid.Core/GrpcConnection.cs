@@ -16,6 +16,7 @@ public sealed class GrpcConnection : IDisposable
     public GrpcConnection(int port, string token)
     {
         channel = GrpcChannel.ForAddress($"http://127.0.0.1:{port}", new GrpcChannelOptions {
+            HttpHandler = new SocketsHttpHandler { UseProxy = false },
             MaxReceiveMessageSize = 32 * 1024 * 1024, MaxSendMessageSize = 4 * 1024 * 1024 });
         headers = new Metadata { { "authorization", "Bearer " + token } };
         Controller = new(channel); Snapshots = new(channel);
@@ -39,22 +40,22 @@ public sealed class GrpcConnection : IDisposable
     public async Task<Image> PreviewAsync(int width, int height, CancellationToken ct) =>
         await Controller.getScreenshotAsync(new ImageFormat {
             Format = ImageFormat.Types.ImgFormat.Rgb888, Width = (uint)width, Height = (uint)height }, Options(5, ct));
-    public async Task SaveAsync(string name)
+    public async Task ShutdownAsync() => await Controller.setVmStateAsync(new VmRunState {
+        State = VmRunState.Types.RunState.Shutdown }, Options(2));
+    public async Task SaveAsync(string name, CancellationToken ct)
     {
-        var result = await Snapshots.SaveSnapshotAsync(new SnapshotPackage { SnapshotId = name }, Options(180));
+        var result = await Snapshots.SaveSnapshotAsync(new SnapshotPackage { SnapshotId = name }, Options(60, ct));
         if (!result.Success) throw new AppFault("SNAPSHOT_SAVE_FAILED", result.Err.ToStringUtf8());
     }
-    public async Task DeleteAsync(string name)
+    public async Task DeleteAsync(string name, CancellationToken ct)
     {
-        var result = await Snapshots.DeleteSnapshotAsync(new SnapshotPackage { SnapshotId = name }, Options(60));
+        var result = await Snapshots.DeleteSnapshotAsync(new SnapshotPackage { SnapshotId = name }, Options(4, ct));
         if (!result.Success) throw new AppFault("SNAPSHOT_CLEANUP_FAILED", result.Err.ToStringUtf8());
     }
-    public async Task PauseAsync(bool paused) => await Controller.setVmStateAsync(new VmRunState {
-        State = paused ? VmRunState.Types.RunState.Paused : VmRunState.Types.RunState.Running }, Options());
-    public async Task ClipboardAsync(string text) => await Controller.setClipboardAsync(new ClipData { Text = text }, Options());
-    public async Task RotateAsync(int quarterTurns) => await Controller.setPhysicalModelAsync(new PhysicalModelValue {
+    public async Task ClipboardAsync(string text, CancellationToken ct) => await Controller.setClipboardAsync(new ClipData { Text = text }, Options(5, ct));
+    public async Task RotateAsync(int quarterTurns, CancellationToken ct) => await Controller.setPhysicalModelAsync(new PhysicalModelValue {
         Target = PhysicalModelValue.Types.PhysicalType.Rotation,
         Value = new ParameterValue { Data = { 0, 0, quarterTurns * 90 } },
-        Interpolation = PhysicalModelValue.Types.Interpolation.Step }, Options());
+        Interpolation = PhysicalModelValue.Types.Interpolation.Step }, Options(5, ct));
     public void Dispose() => channel.Dispose();
 }

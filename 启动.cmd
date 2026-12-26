@@ -6,4 +6,5 @@ if not exist "%~dp0程序\AiAndroid.exe" (
   pause
   exit /b 1
 )
+set "AI_ANDROID_ROOT=%~dp0"
 start "" "%~dp0程序\AiAndroid.exe"

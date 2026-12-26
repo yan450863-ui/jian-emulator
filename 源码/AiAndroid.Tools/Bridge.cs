@@ -12,6 +12,26 @@ public static class Bridge
     private static readonly SemaphoreSlim startup = new(1, 1);
     public static async Task<JsonObject> CallAsync(string action, JsonObject args)
     {
+        try { return await SendAsync(action, args); }
+        catch (Exception ex) when (action is "build_install" or "install_apk" or "install_and_start") {
+            // A lost response does not tell us whether Android completed the install.
+            return new JsonObject { ["ok"] = false, ["error"] = new JsonObject {
+                ["code"] = ex is AppFault fault ? fault.Code : "CONNECTION_FAILED", ["message"] = ex.Message,
+                ["install"] = new JsonObject { ["operation"] = action, ["stage"] = "connection", ["installState"] = "unknown",
+                    ["nextAction"] = "未取得管理器结果。先查 instance_status（CLI 用 status）的 lastInstall，核对时间和应用版本，不要直接重发。" }
+            } };
+        }
+    }
+
+    private static async Task<JsonObject> SendAsync(string action, JsonObject args)
+    {
+        // Older managers ignore osVersion and would silently create an Android device.
+        if (args["osVersion"] != null) action = action switch { "create" => "create_for_version", "find_instance" => "find_version", _ => action };
+        if (new[] { "preset", "renderer", "frameLimit", "backgroundSaver" }.Any(key => args[key] != null))
+            action = action switch { "create" or "create_for_version" => "create_performance", "configure" => "configure_performance", _ => action };
+        // Older managers must never silently fall back to coordinates for a reference.
+        if (!string.IsNullOrEmpty(args["elementRef"]?.GetValue<string>()))
+            action = action switch { "act" => "act_element", "act_with_screenshot" => "act_element_with_screenshot", _ => action };
         var connection = await GetConnectionAsync();
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromMinutes(25) };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", connection["token"]!.GetValue<string>());

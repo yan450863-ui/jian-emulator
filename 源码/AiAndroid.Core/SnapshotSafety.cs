@@ -11,8 +11,10 @@ public static class SnapshotSafety
 
     public static void RequireComplete(string directory)
     {
-        string metadata = Path.Combine(directory, "snapshot.pb");
-        if (!File.Exists(metadata) || new FileInfo(metadata).Length == 0)
-            throw new AppFault("SNAPSHOT_SAVE_FAILED", "引擎未生成完整快照；实例继续运行。");
+        foreach (string name in new[] { "snapshot.pb", "ram.bin", "hardware.ini", "textures.bin" }) {
+            var file = new FileInfo(Path.Combine(directory, name));
+            if (!file.Exists || file.Length == 0)
+                throw new AppFault("SNAPSHOT_SAVE_FAILED", $"快照文件 {name} 缺失或为空，未提交此次快照。");
+        }
     }
 }

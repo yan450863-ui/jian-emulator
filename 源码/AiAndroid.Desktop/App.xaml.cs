@@ -79,7 +79,11 @@ public partial class App : Application
                 var result = await Manager.DispatchAsync(action, args);
                 return Results.Json(new { ok = true, data = result }, JsonDefaults.Options);
             } catch (Exception ex) {
-                return Results.Json(new { ok = false, error = new { code = ex is AppFault fault ? fault.Code : "OPERATION_FAILED", message = ex.Message } },
+                var fault = ex as AppFault;
+                return Results.Json(new { ok = false, error = new {
+                    code = ex is OperationCanceledException ? "CANCELLED" : fault?.Code ?? "OPERATION_FAILED",
+                    message = ex is OperationCanceledException ? "操作已取消。" : ex.Message,
+                    install = fault?.Install } },
                     JsonDefaults.Options, statusCode: 400);
             }
         });
@@ -130,26 +134,55 @@ public partial class App : Application
         if (!phones.TryGetValue(d.Id, out var window)) { window = new PhoneWindow(this, d); phones[d.Id] = window; }
         window.Show(); window.WindowState = WindowState.Normal; window.Activate();
     }
-    public async Task ResumeFromUiAsync(Window owner, Device d)
+    public Task StartPhoneAsync(Device d)
     {
-        if (d.RecoveryRequired) {
-            string hint = d.RestoreSnapshotOnStart && d.Snapshot != null
-                ? "上次运行异常。恢复已有快照会回到该快照保存的时刻，是否继续？"
-                : "上次运行异常。将从现有磁盘数据重新开机，是否继续？";
-            if (MessageBox.Show(owner, hint, "启动 / 恢复", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-        }
-        await Manager.ResumeAsync(d);
+        ShowPhone(d);
+        return Manager.ResumeAsync(d);
+    }
+    public Task ClosePhoneAsync(Device d)
+    {
+        if (phones.TryGetValue(d.Id, out var phone)) phone.Hide();
+        return Manager.StopAsync(d);
+    }
+    public async Task<bool> PowerOffDeviceAsync(Window owner, Device d)
+    {
+        string held = d.KeepAwakeUntil > DateTimeOffset.UtcNow ? "\n这台设备有保持运行任务，关机会中断任务。" : "";
+        if (MessageBox.Show(owner, $"强制关闭“{d.Name}”？\n{d.Id}{held}\n\n立即取消这台设备的操作，结束它的引擎和启动器。不会关闭其他实例。\n\n不保存内存现场，下次从磁盘开机。保留已有快照文件和已落盘数据，未保存的内容可能丢失，正在写入的数据可能受损。",
+            "强制关机", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
+        await Manager.PowerOffAsync(d);
+        if (phones.TryGetValue(d.Id, out var phone)) phone.Hide();
+        return true;
+    }
+
+    public async Task<bool> ResetDeviceAsync(Window owner, Device d)
+    {
+        var target = (d.ProcessId, d.ProcessStartedAt, d.Snapshot, d.LastActivity, d.KeepAwakeUntil);
+        string lease = d.KeepAwakeUntil > DateTimeOffset.UtcNow
+            ? $"\n此设备已要求保持运行到 {d.KeepAwakeUntil.Value.ToLocalTime():HH:mm:ss}，重置会中断当前任务。" : "";
+        string action = d.IsHarmony ? "运行中的鸿蒙会同步磁盘并关闭，未保存的内容可能丢失。" :
+            "找到运行中的安卓时，会先保存现场再退出。已冻结或关闭的设备不会开机。";
+        if (MessageBox.Show(owner, $"重置“{d.Name}”的连接和运行状态？\n\n{action}{lease}\n\n保留应用、磁盘数据和已有快照。无法确认归属的进程不会被关闭。",
+            "重置实例", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
+        if (target != (d.ProcessId, d.ProcessStartedAt, d.Snapshot, d.LastActivity, d.KeepAwakeUntil))
+            throw new AppFault("INSTANCE_CHANGED", "设备刚有新操作或状态变化，请重新确认重置。");
+        return await Manager.ResetAsync(d, message => Dispatcher.InvokeAsync(() => owner.IsVisible &&
+            MessageBox.Show(owner, message, "确认强制关闭", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                == MessageBoxResult.Yes).Task);
     }
     public async Task ExitSafelyAsync()
     {
         if (exiting || exitConfirmationPending) return;
+        if (Manager.List().Any(d => d.Resetting)) {
+            MessageBox.Show("有实例正在重置，完成后即可退出。", "简模拟器", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
         exitConfirmationPending = true;
         MessageBoxResult answer;
         try {
             var owner = Windows.Cast<Window>().FirstOrDefault(window => window.IsActive);
             answer = owner == null
-                ? MessageBox.Show("保存现场并退出全部模拟器？", "退出", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
-                : MessageBox.Show(owner, "保存现场并退出全部模拟器？", "退出", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+                ? MessageBox.Show("关闭全部运行中的模拟器并退出？", "退出", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
+                : MessageBox.Show(owner, "关闭全部运行中的模拟器并退出？", "退出", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
         } finally { exitConfirmationPending = false; }
         if (answer != MessageBoxResult.Yes) return;
         exiting = true;
@@ -157,12 +190,13 @@ public partial class App : Application
             Manager.PrepareExit();
             if (managerWindow != null) managerWindow.IsEnabled = false;
             foreach (var phone in phones.Values) phone.IsEnabled = false;
-            await Manager.StopBuildDaemonsAsync();
-            foreach (var d in Manager.List()) if (d.State == DeviceState.Running) await Manager.FreezeAsync(d, forExit: true);
-            if (Manager.List().Any(d => d.IsBusy || Manager.WorkingMemory(d) > 0))
-                throw new AppFault("EXIT_BLOCKED", "仍有实例未能保存退出，请处理后重试。管理器继续运行。");
-            if (api != null) await api.StopAsync();
-            await ProcessRunner.RunAsync(Manager.AdbPath, ["-P", Manager.AdbPort.ToString(), "kill-server"], timeoutSeconds: 5);
+            await Task.WhenAll(Manager.List().Select(d => Manager.StopAsync(d, forExit: true)));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try {
+                await Task.WhenAll(Manager.StopBuildDaemonsAsync(timeout.Token),
+                    ProcessRunner.RunAsync(Manager.AdbPath, ["-P", Manager.AdbPort.ToString(), "kill-server"], timeoutSeconds: 2),
+                    api?.StopAsync(timeout.Token) ?? Task.CompletedTask);
+            } catch (Exception ex) { Trace.TraceWarning("退出后台服务：" + ex.Message); }
             tray?.Dispose(); Manager.Dispose();
             File.Delete(Path.Combine(Manager.DataRoot, "connection.json"));
             foreach (var phone in phones.Values) phone.PermitClose = true;

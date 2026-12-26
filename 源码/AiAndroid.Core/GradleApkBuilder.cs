@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using System.IO.Compression;
 
 namespace AiAndroid.Core;
 
@@ -38,7 +39,7 @@ public static class GradleApkBuilder
     }
 
     public static async Task<string> BuildAsync(BuildProjectSettings settings, CancellationToken cancellationToken = default,
-        string? gradleUserHome = null)
+        string? gradleUserHome = null, Action? onBuildStarting = null)
     {
         settings = Validate(settings.ProjectDirectory, settings.Task, settings.PreferredAbi);
         string sdk = FindAndroidSdk(settings.ProjectDirectory);
@@ -46,6 +47,7 @@ public static class GradleApkBuilder
         string userHome = ResolveGradleUserHome(gradleUserHome);
         var environment = CreateGradleEnvironment(sdk, java, userHome);
         string arguments = $"--daemon --console=plain -Dorg.gradle.daemon.idletimeout={GradleIdleTimeout} {settings.Task}";
+        onBuildStarting?.Invoke();
         var result = await RunGradleCommandAsync(settings.ProjectDirectory, arguments, environment,
             BuildTimeoutSeconds, cancellationToken);
         string output = JoinOutput(result.Output, result.Error);
@@ -72,56 +74,168 @@ public static class GradleApkBuilder
         return output;
     }
 
-    public static async Task<string> ReadPackageNameAsync(BuildProjectSettings settings, string apkPath,
-        CancellationToken cancellationToken = default)
+    public static void CheckBuildEnvironment(BuildProjectSettings settings)
     {
         settings = Validate(settings.ProjectDirectory, settings.Task, settings.PreferredAbi);
-        if (string.IsNullOrWhiteSpace(apkPath))
-            throw new AppFault("APK_NOT_FOUND", "没有指定要读取包名的 APK。");
+        FindAndroidSdk(settings.ProjectDirectory);
+        FindJavaHome(settings.ProjectDirectory);
+    }
+
+    public static Task<string> ReadPackageNameAsync(BuildProjectSettings settings, string apkPath,
+        CancellationToken cancellationToken = default) => ReadPackageNameAsync(apkPath, cancellationToken, settings.ProjectDirectory);
+
+    public static Task<string> ReadPackageNameAsync(string apkPath, CancellationToken cancellationToken = default,
+        string? projectDirectory = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(apkPath) || !File.Exists(apkPath)) throw new AppFault("APK_NOT_FOUND", "要读取包名的 APK 不存在。");
+        string apk = Path.GetFullPath(apkPath);
+        string? manifestPackage = TryReadPackageNameFromManifest(apk);
+        if (manifestPackage != null) return Task.FromResult(manifestPackage);
+        // An existing APK does not depend on the source project's wrapper or build task.
+        if (!Directory.Exists(projectDirectory)) projectDirectory = null;
+        return ReadPackageNameCoreAsync(FindAndroidSdk(projectDirectory), apk, projectDirectory, cancellationToken);
+    }
+
+    private static string? TryReadPackageNameFromManifest(string apkPath)
+    {
+        try {
+            using ZipArchive archive = ZipFile.OpenRead(apkPath);
+            ZipArchiveEntry? entry = archive.GetEntry("AndroidManifest.xml");
+            if (entry == null || entry.Length is <= 0 or > 16 * 1024 * 1024) return null;
+            using Stream stream = entry.Open();
+            using var memory = new MemoryStream();
+            stream.CopyTo(memory);
+            byte[] data = memory.ToArray();
+            return ReadBinaryManifestPackage(data);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentOutOfRangeException or IndexOutOfRangeException) {
+            return null;
+        }
+    }
+
+    private static string? ReadBinaryManifestPackage(byte[] data)
+    {
+        if (data.Length < 8 || ReadUInt16(data, 0) != 0x0003) return null;
+        int cursor = ReadUInt16(data, 2);
+        int stringPoolStart = FindChunk(data, cursor, 0x0001);
+        if (stringPoolStart < 0) return null;
+        var strings = ReadStringPool(data, stringPoolStart);
+        if (strings.Count == 0) return null;
+        cursor = stringPoolStart + ReadInt32(data, stringPoolStart + 4);
+        while (cursor + 8 <= data.Length) {
+            int type = ReadUInt16(data, cursor);
+            int size = ReadInt32(data, cursor + 4);
+            if (size < 8 || cursor + size > data.Length) break;
+            if (type == 0x0102 && cursor + 40 <= data.Length) {
+                int nameIndex = ReadInt32(data, cursor + 20);
+                if (nameIndex >= 0 && nameIndex < strings.Count && strings[nameIndex] == "manifest") {
+                    int attributeStart = ReadUInt16(data, cursor + 24);
+                    int attributeSize = ReadUInt16(data, cursor + 26);
+                    int attributeCount = ReadUInt16(data, cursor + 28);
+                    int attributes = cursor + 16 + attributeStart;
+                    for (int i = 0; i < attributeCount; i++) {
+                        int a = attributes + i * attributeSize;
+                        if (a + 20 > data.Length) break;
+                        int attrName = ReadInt32(data, a + 4);
+                        if (attrName < 0 || attrName >= strings.Count || strings[attrName] != "package") continue;
+                        int raw = ReadInt32(data, a + 8);
+                        int valueType = data[a + 15] & 0xff;
+                        int valueData = ReadInt32(data, a + 16);
+                        string? value = raw >= 0 && raw < strings.Count ? strings[raw] :
+                            valueType == 0x03 && valueData >= 0 && valueData < strings.Count ? strings[valueData] : null;
+                        if (value != null && PackageNamePattern.IsMatch(value)) return value;
+                    }
+                }
+            }
+            cursor += size;
+        }
+        return null;
+    }
+
+    private static int FindChunk(byte[] data, int start, int type)
+    {
+        int cursor = start;
+        while (cursor + 8 <= data.Length) {
+            if (ReadUInt16(data, cursor) == type) return cursor;
+            int size = ReadInt32(data, cursor + 4);
+            if (size < 8) break;
+            cursor += size;
+        }
+        return -1;
+    }
+
+    private static List<string> ReadStringPool(byte[] data, int chunk)
+    {
+        var result = new List<string>();
+        if (chunk + 28 > data.Length) return result;
+        int header = ReadUInt16(data, chunk + 2);
+        int count = ReadInt32(data, chunk + 8);
+        int flags = ReadInt32(data, chunk + 16);
+        int stringsStart = ReadInt32(data, chunk + 20);
+        bool utf8 = (flags & 0x100) != 0;
+        int offsets = chunk + header;
+        int stringData = chunk + stringsStart;
+        for (int i = 0; i < count; i++) {
+            int offsetAt = offsets + i * 4;
+            if (offsetAt + 4 > data.Length) break;
+            int start = stringData + ReadInt32(data, offsetAt);
+            if (start < 0 || start >= data.Length) { result.Add(string.Empty); continue; }
+            result.Add(utf8 ? ReadUtf8String(data, start) : ReadUtf16String(data, start));
+        }
+        return result;
+    }
+
+    private static string ReadUtf8String(byte[] data, int start)
+    {
+        int cursor = start;
+        ReadLength8(data, ref cursor); ReadLength8(data, ref cursor);
+        int end = cursor; while (end < data.Length && data[end] != 0) end++;
+        return Encoding.UTF8.GetString(data, cursor, Math.Max(0, end - cursor));
+    }
+
+    private static string ReadUtf16String(byte[] data, int start)
+    {
+        if (start + 2 > data.Length) return string.Empty;
+        int length = ReadUInt16(data, start); int begin = start + 2;
+        if ((length & 0x8000) != 0 && begin + 2 <= data.Length) { length = ((length & 0x7fff) << 16) | ReadUInt16(data, begin); begin += 2; }
+        int bytes = Math.Min(length * 2, Math.Max(0, data.Length - begin));
+        return Encoding.Unicode.GetString(data, begin, bytes);
+    }
+
+    private static int ReadLength8(byte[] data, ref int cursor)
+    {
+        if (cursor >= data.Length) return 0;
+        int value = data[cursor++];
+        if ((value & 0x80) != 0 && cursor < data.Length) value = ((value & 0x7f) << 8) | data[cursor++];
+        return value;
+    }
+
+    private static int ReadInt32(byte[] data, int offset) => BitConverter.ToInt32(data, offset);
+    private static int ReadUInt16(byte[] data, int offset) => BitConverter.ToUInt16(data, offset);
+
+    private static async Task<string> ReadPackageNameCoreAsync(string sdk, string apkPath, string? workingDirectory, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(apkPath)) throw new AppFault("APK_NOT_FOUND", "没有指定要读取包名的 APK。");
         string apk = Path.GetFullPath(apkPath.Trim());
-        if (!File.Exists(apk))
-            throw new AppFault("APK_NOT_FOUND", "要读取包名的 APK 不存在。");
-
-        string sdk = FindAndroidSdk(settings.ProjectDirectory);
+        if (!File.Exists(apk)) throw new AppFault("APK_NOT_FOUND", "要读取包名的 APK 不存在。");
         string[] tools = FindBadgingTools(sdk);
-        if (tools.Length == 0)
-            throw new AppFault("ANDROID_BUILD_TOOLS_MISSING", "Android SDK 的 build-tools 中没有 aapt2.exe 或 aapt.exe。");
-
+        if (tools.Length == 0) throw new AppFault("ANDROID_BUILD_TOOLS_MISSING", "Android SDK 的 build-tools 中没有 aapt2.exe 或 aapt.exe。");
         string? lastFailure = null;
         foreach (string tool in tools) {
             CommandResult result;
-            try {
-                result = await ProcessRunner.RunAsync(tool, ["dump", "badging", apk], timeoutSeconds: ToolTimeoutSeconds,
-                    ct: cancellationToken, workingDirectory: settings.ProjectDirectory);
-            }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException) {
-                lastFailure = $"{Path.GetFileName(tool)} 无法运行：{ex.Message}";
-                continue;
-            }
-            catch (AppFault ex) when (ex.Code == "PROCESS_FAILED") {
-                lastFailure = $"{Path.GetFileName(tool)} 无法运行：{ex.Message}";
-                continue;
-            }
-
+            try { result = await ProcessRunner.RunAsync(tool, ["dump", "badging", apk], timeoutSeconds: ToolTimeoutSeconds, ct: cancellationToken, workingDirectory: workingDirectory); }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException) { lastFailure = $"{Path.GetFileName(tool)} 无法运行：{ex.Message}"; continue; }
+            catch (AppFault ex) when (ex.Code == "PROCESS_FAILED") { lastFailure = $"{Path.GetFileName(tool)} 无法运行：{ex.Message}"; continue; }
             string output = JoinOutput(result.Output, result.Error);
-            if (result.ExitCode != 0) {
-                lastFailure = $"{Path.GetFileName(tool)} 退出码 {result.ExitCode}。\n{output}";
-                continue;
-            }
+            if (result.ExitCode != 0) { lastFailure = $"{Path.GetFileName(tool)} 退出码 {result.ExitCode}。\n{output}"; continue; }
             Match match = PackageLinePattern.Match(output);
-            if (!match.Success) {
-                lastFailure = $"{Path.GetFileName(tool)} 未返回 package 信息。\n{output}";
-                continue;
-            }
-
+            if (!match.Success) { lastFailure = $"{Path.GetFileName(tool)} 未返回 package 信息。\n{output}"; continue; }
             string packageName = match.Groups[1].Value;
-            if (!PackageNamePattern.IsMatch(packageName))
-                throw new AppFault("PACKAGE_NAME_INVALID", $"APK 返回了无效包名：{packageName}");
+            if (!PackageNamePattern.IsMatch(packageName)) throw new AppFault("PACKAGE_NAME_INVALID", $"APK 返回了无效包名：{packageName}");
             return packageName;
         }
-
-        throw new AppFault("PACKAGE_NAME_FAILED",
-            $"无法从 APK 读取有效包名。\n{Tail(lastFailure ?? string.Empty)}");
+        throw new AppFault("PACKAGE_NAME_FAILED", $"无法从 APK 读取有效包名。\n{Tail(lastFailure ?? string.Empty)}");
     }
 
     private static async Task<CommandResult> RunGradleCommandAsync(string projectDirectory, string arguments,
@@ -167,11 +281,11 @@ public static class GradleApkBuilder
         return path;
     }
 
-    private static string FindAndroidSdk(string projectDirectory)
+    private static string FindAndroidSdk(string? projectDirectory)
     {
         var candidates = new List<string>();
-        string localProperties = Path.Combine(projectDirectory, "local.properties");
-        if (File.Exists(localProperties)) {
+        string localProperties = projectDirectory == null ? string.Empty : Path.Combine(projectDirectory, "local.properties");
+        if (localProperties.Length > 0 && File.Exists(localProperties)) {
             foreach (string line in File.ReadLines(localProperties)) {
                 var match = Regex.Match(line, @"^\s*sdk\.dir\s*[:=]\s*(.*?)\s*$");
                 if (match.Success) candidates.Add(DecodeJavaProperty(match.Groups[1].Value));

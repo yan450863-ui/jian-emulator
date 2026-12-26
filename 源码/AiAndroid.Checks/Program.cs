@@ -1,7 +1,14 @@
 using AiAndroid.Core;
 using System.Text.Json;
 
+if (args.FirstOrDefault() == "--engine-fixture") { await Task.Delay(30000); return; }
 string root = ProjectPaths.FindRoot();
+if (args.Contains("--reconnect")) { await ReconnectChecks.RunAsync(root, args.SkipWhile(x => x != "--reconnect").Skip(1).FirstOrDefault()); return; }
+if (args.Contains("--elements")) { ElementChecks.Run(); ElementChecks.Archive(root); return; }
+if (args.Contains("--performance")) { await PerformanceChecks.RunAsync(root); return; }
+if (args.Contains("--upgrade")) { await UpgradeChecks.RunAsync(root); return; }
+if (args.Contains("--install")) { await InstallChecks.RunAsync(root); return; }
+if (args.Contains("--display")) { await DisplayChecks.RunAsync(root, args.Contains("--continue-after-defaults")); return; }
 if (args.Contains("--ai-project")) { await AiProjectChecks.RunAsync(root); return; }
 if (args.Contains("--development")) { await DevelopmentChecks.RunAsync(root, args.Contains("--continue-after-binding")); return; }
 if (args.Contains("--touch")) { TouchChecks.Run(root); return; }

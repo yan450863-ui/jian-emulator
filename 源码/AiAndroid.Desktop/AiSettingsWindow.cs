@@ -11,6 +11,8 @@ public sealed class AiSettingsWindow : Window
     private readonly TextBox aliases = new();
     private readonly TextBox purpose = new() { MaxLength = 200 };
     private readonly ComboBox abi = new();
+    private readonly CheckBox primary = new() { Content = "设为此项目的默认测试机" };
+    public bool MakeDefault => primary.IsChecked == true;
     public string ProjectName => ProjectIdentity.Normalize(project.Text);
     public string[] Aliases => aliases.Text.Split([',', '，', ';', '；'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
     public string PreferredAbi => (string)((ComboBoxItem)abi.SelectedItem).Tag;
@@ -34,6 +36,11 @@ public sealed class AiSettingsWindow : Window
             abi.Items.Add(item); if (value == device.PreferredAbi) abi.SelectedItem = item;
         }
         abi.SelectedIndex = Math.Max(0, abi.SelectedIndex); Field("测试架构", abi);
+        primary.IsChecked = device.ProjectDefault;
+        primary.IsEnabled = !device.ProjectDefault;
+        project.TextChanged += (_, _) => { primary.IsEnabled = true; primary.IsChecked = false; };
+        panel.Children.Add(primary);
+        panel.Children.Add(new TextBlock { Text = device.OsVersion + " · 同一项目每个系统版本可绑定一台。", Foreground = Brushes.LightSlateGray, Margin = new Thickness(0,0,0,14) });
         var save = new Button { Content = "保存", Background = Brushes.MediumAquamarine, Foreground = Brushes.Black };
         save.Click += (_, _) => {
             try { _ = ProjectName; _ = Purpose; foreach (string name in Aliases) ProjectIdentity.Normalize(name); DialogResult = true; }
